@@ -65,7 +65,6 @@ public final class LiquidGlassDialog {
     private static final int BG_LIST = 1;
     private static final int BG_TEXT = 2;
     private static final int INITIAL_TAB = 2;
-    private static final float SELECTED_WEIGHT = 1.7f;
     private static final float MAX_HEIGHT_FRACTION = 0.86f;
 
     /** Visual order in the segmented preset selector (flagship iOS 27.3 RC first). */
@@ -999,16 +998,17 @@ public final class LiquidGlassDialog {
             super(context);
             row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            int pad = ZaloUi.px(context, 4);
+            int pad = ZaloUi.px(context, 5);
             row.setPadding(pad, 0, pad, 0);
             tabs = new FakeTab[labels.length];
             for (int index = 0; index < labels.length; index++) {
                 int tab = index;
                 tabs[index] = new FakeTab(context, index, labels[index], textColor, accent);
+                tabs[index].setSelected(index == selected);
                 tabs[index].setProgress(index == selected ? 1f : 0f);
                 tabs[index].setOnClickListener(view -> select(tab));
                 row.addView(tabs[index], new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, index == selected ? SELECTED_WEIGHT : 1f));
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             }
             addView(row, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -1017,6 +1017,9 @@ public final class LiquidGlassDialog {
         void select(int index) {
             if (index == selected) return;
             selected = index;
+            for (int tab = 0; tab < tabs.length; tab++) {
+                tabs[tab].setSelected(tab == selected);
+            }
             if (animator != null) animator.cancel();
             float[] from = new float[tabs.length];
             for (int tab = 0; tab < tabs.length; tab++) from[tab] = tabs[tab].progress;
@@ -1029,24 +1032,19 @@ public final class LiquidGlassDialog {
                     float target = tab == selected ? 1f : 0f;
                     float progress = from[tab] + (target - from[tab]) * fraction;
                     tabs[tab].setProgress(progress);
-                    LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) tabs[tab].getLayoutParams();
-                    params.weight = 1f + (SELECTED_WEIGHT - 1f) * progress;
                 }
-                row.requestLayout();
             });
             animator = animation;
             animation.start();
         }
     }
 
-    /** One tab: a line icon, and the label under it in Zalo blue as the tab becomes selected. */
+    /** One tab: a centered line icon matching the minimalist icon-only dock, tinted Zalo blue on selection. */
     private static final class FakeTab extends View {
         private final int kind;
-        private final String label;
         private final int textColor;
         private final int accent;
         private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final TextPaint labelPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
         private final RectF rect = new RectF();
         float progress;
@@ -1054,15 +1052,11 @@ public final class LiquidGlassDialog {
         FakeTab(Context context, int kind, String label, int textColor, int accent) {
             super(context);
             this.kind = kind;
-            this.label = label;
             this.textColor = textColor;
             this.accent = accent;
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeCap(Paint.Cap.ROUND);
             stroke.setStrokeJoin(Paint.Join.ROUND);
-            labelPaint.setTextSize(10f * getResources().getDisplayMetrics().scaledDensity);
-            labelPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            labelPaint.setTextAlign(Paint.Align.CENTER);
             setClickable(true);
             setContentDescription(label);
         }
@@ -1077,11 +1071,9 @@ public final class LiquidGlassDialog {
         protected void onDraw(Canvas canvas) {
             float density = getResources().getDisplayMetrics().density;
             int color = blend(textColor, accent, progress);
-            float icon = 20f * density;
-            Paint.FontMetrics metrics = labelPaint.getFontMetrics();
-            float labelHeight = metrics.descent - metrics.ascent;
+            float icon = (20f + 4f * progress) * density;
             float cx = getWidth() / 2f;
-            float iconTop = (getHeight() - icon) / 2f - (labelHeight + density) / 2f * progress;
+            float iconTop = (getHeight() - icon) / 2f;
             int save = canvas.save();
             canvas.translate(cx - icon / 2f, iconTop);
             float scale = icon / 24f;
@@ -1090,13 +1082,6 @@ public final class LiquidGlassDialog {
             stroke.setStrokeWidth(1.6f);
             drawIcon(canvas);
             canvas.restoreToCount(save);
-            if (progress > 0.01f) {
-                labelPaint.setColor(color);
-                labelPaint.setAlpha(Math.round(255 * progress));
-                CharSequence text = TextUtils.ellipsize(label, labelPaint, Math.max(0f, getWidth() - 4f * density),
-                    TextUtils.TruncateAt.END);
-                canvas.drawText(text, 0, text.length(), cx, iconTop + icon + density - metrics.ascent, labelPaint);
-            }
         }
 
         /** The prototype's 24-unit line icons: chat bubble, contact card, feed, person. */

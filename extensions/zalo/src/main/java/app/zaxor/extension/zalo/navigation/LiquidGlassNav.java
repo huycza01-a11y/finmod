@@ -121,6 +121,7 @@ public final class LiquidGlassNav {
         Context context = view.getContext();
         boolean dark = ZaloUi.isDarkMode(context, view);
         applyLook(view, context, config, dark);
+        view.setAdaptiveLens(true);
         if (ChatScreenGlass.isSoftBlurEnabled(context)) return;
 
         view.setLensHairline(true);
@@ -1158,7 +1159,11 @@ public final class LiquidGlassNav {
 
     private static int id(View view, String name) {
         Context context = view.getContext();
-        return context.getResources().getIdentifier(name, "id", context.getPackageName());
+        int resId = context.getResources().getIdentifier(name, "id", context.getPackageName());
+        if (resId == 0 && !"com.zing.zalo".equals(context.getPackageName())) {
+            resId = context.getResources().getIdentifier(name, "id", "com.zing.zalo");
+        }
+        return resId;
     }
 
     static int dp(View view, int value) {

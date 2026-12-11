@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
+import app.zaxor.extension.zalo.navigation.LiquidGlassNav.GlassConfig;
 import app.zaxor.extension.zalo.settings.SettingsBackup;
 import app.zaxor.extension.zalo.settings.ZaxorPrefs;
 
@@ -40,6 +41,29 @@ public class ChatBubbleGlassTest {
         assertFalse("Too narrow icon must be skipped", ChatBubbleGlass.isEligibleBubbleSize(80, 120, rowW, 132, 84));
         assertFalse("Too short badge must be skipped", ChatBubbleGlass.isEligibleBubbleSize(200, 40, rowW, 132, 84));
         assertFalse("Full-row highlight (>92%) must be skipped", ChatBubbleGlass.isEligibleBubbleSize(960, 140, rowW, 132, 84));
+    }
+
+    @Test
+    public void configuredBubbleFillScalesWithPresetSoftBlurAndCustomRgb() {
+        GlassConfig clear = GlassConfig.defaults();
+        clear.applyPreset(GlassConfig.PRESET_CLEAR);
+        GlassConfig frosted = GlassConfig.defaults();
+        frosted.applyPreset(GlassConfig.PRESET_FROSTED);
+
+        int clearOut = ChatBubbleGlass.resolveConfiguredBubbleFillColor(true, false, false, clear, 0);
+        int frostedOut = ChatBubbleGlass.resolveConfiguredBubbleFillColor(true, false, false, frosted, 0);
+        int softFrostedOut = ChatBubbleGlass.resolveConfiguredBubbleFillColor(true, false, true, frosted, 0);
+        int clearIn = ChatBubbleGlass.resolveConfiguredBubbleFillColor(false, false, false, clear, 0);
+
+        assertTrue(((frostedOut >>> 24) & 0xFF) > ((clearOut >>> 24) & 0xFF));
+        assertTrue(((softFrostedOut >>> 24) & 0xFF) < ((frostedOut >>> 24) & 0xFF));
+        assertNotEquals(clearOut & 0x00FFFFFF, clearIn & 0x00FFFFFF);
+
+        int custom = ChatBubbleGlass.resolveConfiguredBubbleFillColor(true, true, false, frosted, 0xFF7C4DFF);
+        assertEquals(0x7C4DFF, custom & 0x00FFFFFF);
+        int customAlpha = (custom >>> 24) & 0xFF;
+        assertTrue("Expected translucent alpha in [0x48..0x9E], got " + customAlpha,
+            customAlpha >= 0x48 && customAlpha <= 0x9E);
     }
 
     @Test

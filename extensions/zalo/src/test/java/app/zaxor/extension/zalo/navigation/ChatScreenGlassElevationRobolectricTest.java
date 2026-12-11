@@ -2,6 +2,7 @@ package app.zaxor.extension.zalo.navigation;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -10,10 +11,15 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.zing.zalo.ui.chat.actionbar.ChatViewActionBarButton;
 
 import app.zaxor.extension.zalo.navigation.liquidglass.LiquidGlassView;
 import app.zaxor.extension.zalo.settings.ZaxorPrefs;
@@ -42,7 +48,14 @@ import org.robolectric.shadows.ShadowLooper;
 public class ChatScreenGlassElevationRobolectricTest {
     /** Found by class-name suffix, like Zalo's header (a {@code LinearLayout}). */
     public static final class ZdsActionBar extends LinearLayout {
+        int trailingGetterCalls;
+
         public ZdsActionBar(Context context) { super(context); }
+
+        public View getTrailingButton() {
+            trailingGetterCalls++;
+            return new View(getContext());
+        }
     }
 
     /** Found by class-name suffix, like Zalo's composer (a {@code FrameLayout}). */
@@ -183,5 +196,60 @@ public class ChatScreenGlassElevationRobolectricTest {
         refreshAll();
         assertSame(barBackground, bar.getBackground());
         assertEquals(0f, bar.getElevation(), 0f);
+    }
+
+    @Test
+    public void chatHeaderResolversNeverInvokeLazyZdsActionBarGettersAndTintCompoundCallButtons() {
+        ZdsActionBar bar = new ZdsActionBar(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+
+        ImageView backBtn = new ImageView(activity);
+        backBtn.setClickable(true);
+        backBtn.setImageDrawable(new ColorDrawable(0xFFFFFFFF));
+
+        LinearLayout titleContainer = new LinearLayout(activity);
+        titleContainer.setOrientation(LinearLayout.VERTICAL);
+        TextView titleView = new TextView(activity);
+        titleView.setText("Contact Name");
+        TextView subtitleView = new TextView(activity);
+        subtitleView.setText("Truy cập 5 phút trước");
+        titleContainer.addView(titleView);
+        titleContainer.addView(subtitleView);
+
+        ChatViewActionBarButton audioBtn = new ChatViewActionBarButton(activity);
+        ColorDrawable audioIcon = new ColorDrawable(0xFFFFFFFF);
+        audioIcon.setBounds(0, 0, 48, 48);
+        audioBtn.setCompoundDrawables(audioIcon, null, null, null);
+
+        ChatViewActionBarButton videoBtn = new ChatViewActionBarButton(activity);
+        ColorDrawable videoIcon = new ColorDrawable(0xFFFFFFFF);
+        videoIcon.setBounds(0, 0, 48, 48);
+        videoBtn.setCompoundDrawables(videoIcon, null, null, null);
+
+        bar.addView(backBtn);
+        bar.addView(titleContainer);
+        bar.addView(audioBtn);
+        bar.addView(videoBtn);
+        activity.setContentView(bar);
+
+        bar.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(140, View.MeasureSpec.EXACTLY));
+        bar.layout(0, 0, 1080, 140);
+        backBtn.layout(16, 26, 104, 114);
+        titleContainer.layout(140, 16, 620, 124);
+        titleView.layout(0, 8, 480, 58);
+        subtitleView.layout(0, 60, 380, 100);
+        audioBtn.layout(840, 26, 936, 114);
+        videoBtn.layout(948, 26, 1044, 114);
+
+        assertSame(backBtn, ChatScreenGlass.findChatHeaderBackButton(bar));
+        assertSame(titleView, ChatScreenGlass.findChatHeaderTitle(bar));
+        assertSame(subtitleView, ChatScreenGlass.findChatHeaderSubtitle(bar));
+        assertSame(videoBtn, ChatScreenGlass.findHeaderRightButton(bar));
+        assertEquals(0, bar.trailingGetterCalls);
+
+        assertTrue(ChatScreenGlass.tintChatIcon(audioBtn, 0xFF11161F));
+        assertNotNull(audioBtn.getCompoundDrawables()[0]);
     }
 }

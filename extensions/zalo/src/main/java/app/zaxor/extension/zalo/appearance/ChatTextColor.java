@@ -11,6 +11,7 @@ package app.zaxor.extension.zalo.appearance;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.text.Layout;
 import android.text.TextPaint;
@@ -21,6 +22,7 @@ import java.util.Locale;
 
 import app.zaxor.extension.zalo.buglog.Patch;
 import app.zaxor.extension.zalo.buglog.ZaxorLog;
+import app.zaxor.extension.zalo.navigation.ChatBubbleGlass;
 import app.zaxor.extension.zalo.settings.ZaxorPrefs;
 import app.zaxor.extension.zalo.shared.ZaloReflectCache;
 
@@ -278,8 +280,9 @@ public final class ChatTextColor {
 
     /**
      * Hook replacing {@code Drawable.draw(Canvas)} inside {@code ChatRow.R(Canvas, int, int, int, int)}.
-     * Applies user-chosen outgoing/incoming bubble background colors live on opaque bubbles and
-     * restores the drawable's fill fields inside {@code finally} so pooled drawables stay clean.
+     * Renders translucent Liquid Glass bubbles when {@link ChatBubbleGlass} is enabled and/or
+     * applies user-chosen outgoing/incoming bubble background colors live on opaque bubbles,
+     * restoring the drawable's fill fields inside {@code finally} so pooled drawables stay clean.
      */
     public static void drawBubble(View row, Drawable bubble, Canvas canvas) {
         if (bubble == null || canvas == null) return;
@@ -293,14 +296,11 @@ public final class ChatTextColor {
             return;
         }
         ensurePrefsCached(context);
-        if (!cachedEnabled) {
-            bubble.draw(canvas);
-            return;
-        }
-
+        boolean bubbleGlassOn = ChatBubbleGlass.isEnabledCached(context);
         int outBg = cachedBubbleOutColor;
         int inBg = cachedBubbleInColor;
-        if (outBg == 0 && inBg == 0) {
+        boolean customColorOn = cachedEnabled && (outBg != 0 || inBg != 0) && !ZaxorPrefs.isMasterPaused(context);
+        if (!bubbleGlassOn && !customColorOn) {
             bubble.draw(canvas);
             return;
         }
@@ -309,17 +309,6 @@ public final class ChatTextColor {
         Class<?> bCls = bubbleClass;
         Field fillField = bubbleFillField;
         if (bCls == null || fillField == null || !bCls.isInstance(bubble)) {
-            bubble.draw(canvas);
-            return;
-        }
-
-        int direction = readDirection(row);
-        if (direction == 0) {
-            bubble.draw(canvas);
-            return;
-        }
-        int customBg = resolveBubbleBgColor(true, direction > 0, outBg, inBg);
-        if (customBg == 0) {
             bubble.draw(canvas);
             return;
         }
@@ -333,6 +322,28 @@ public final class ChatTextColor {
         }
         // Keep transparent bubbles (stickers, emoji-only rows, bare media) untouched.
         if (isTransparentFill(savedFill)) {
+            bubble.draw(canvas);
+            return;
+        }
+
+        int direction = readDirection(row);
+        Rect bounds = bubble.getBounds();
+        boolean outgoing = direction != 0
+            ? (direction > 0)
+            : (bounds != null && ChatBubbleGlass.isOutgoingBounds(bounds.left, bounds.right, row.getWidth()));
+        if (!bubbleGlassOn && direction == 0) {
+            bubble.draw(canvas);
+            return;
+        }
+        int customBg = (customColorOn && direction != 0)
+            ? resolveBubbleBgColor(true, direction > 0, outBg, inBg)
+            : 0;
+
+        if (bubbleGlassOn && bounds != null && !bounds.isEmpty()) {
+            ChatBubbleGlass.drawLiquidGlassBubble(canvas, row, bounds, outgoing, customBg);
+            return;
+        }
+        if (customBg == 0) {
             bubble.draw(canvas);
             return;
         }

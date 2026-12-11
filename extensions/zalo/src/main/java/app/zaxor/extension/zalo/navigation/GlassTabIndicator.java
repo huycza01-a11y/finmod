@@ -60,7 +60,6 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
     private final Host host;
     private final LiquidGlassView drop;
     private final int touchSlop;
-    private final float padX;
     private final float padY;
     private final float liftGrow;
     private final float bevel;
@@ -78,6 +77,8 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
     private final int[] tabLocation = new int[2];
     private final int[] iconLocation = new int[2];
     private final int[] hostLocation = new int[2];
+    private int[] scratchWidths = new int[0];
+    private boolean[] scratchSelected = new boolean[0];
     private Field dockIconGroup;
     private Field dockLabel;
     private boolean dockFieldsChecked;
@@ -113,7 +114,6 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
         this.pager = pager;
         Context ctx = pill.getContext();
         touchSlop = ViewConfiguration.get(ctx).getScaledTouchSlop();
-        padX = LiquidGlassNav.dpf(pill, 6f);
         padY = LiquidGlassNav.dpf(pill, 5f);
         liftGrow = LiquidGlassNav.dpf(pill, GROW_DP);
         bevel = LiquidGlassNav.dpf(pill, 10f);
@@ -238,6 +238,49 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
         return Math.min(padY * 0.6f, stretchAmount * 0.06f);
     }
 
+    public static float computeSlotWidth(int hostWidth, float insetPx, int tabCount) {
+        if (tabCount <= 0) return 0f;
+        return Math.max(0f, hostWidth - 2f * insetPx) / (float) tabCount;
+    }
+
+    public static float computeSlotCenterX(float insetPx, float slotWidth, int tabIndex) {
+        return insetPx + (tabIndex + 0.5f) * slotWidth;
+    }
+
+    public static float resolveSelectedTabPosition(
+            int[] childWidths, boolean[] childSelected, int fallbackSelected, int tabCount) {
+        if (tabCount <= 0) return 0f;
+        int narrow = Integer.MAX_VALUE;
+        if (childWidths != null && childWidths.length >= tabCount) {
+            for (int i = 0; i < tabCount; i++) {
+                narrow = Math.min(narrow, childWidths[i]);
+            }
+            float weight = 0f;
+            float weightedIndex = 0f;
+            for (int i = 0; i < tabCount; i++) {
+                float extra = Math.max(0, childWidths[i] - narrow);
+                if (extra <= 0f) continue;
+                weight += extra;
+                weightedIndex += extra * i;
+            }
+            if (weight > 0.5f) {
+                return Math.max(0f, Math.min(tabCount - 1, weightedIndex / weight));
+            }
+        }
+        if (childSelected != null) {
+            int limit = Math.min(tabCount, childSelected.length);
+            for (int i = 0; i < limit; i++) {
+                if (childSelected[i]) return i;
+            }
+        }
+        return Math.max(0, Math.min(tabCount - 1, fallbackSelected));
+    }
+
+    public static int resolveTabIndexAt(float touchX, float insetPx, float slotWidth, int tabCount) {
+        if (tabCount <= 1 || slotWidth <= 0f) return 0;
+        return Math.max(0, Math.min(tabCount - 1, (int) Math.floor((touchX - insetPx) / slotWidth)));
+    }
+
     /** Smooth breathing pulse in [0, 1] over a 2.25s cosine cycle; static 0.55 when animators are disabled. */
     public static float unreadPulse() {
         boolean animEnabled = true;
@@ -266,7 +309,7 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
 
     private void step() {
         LinearLayout row = tabsRow(tabBar);
-        if (row == null || pill.getVisibility() != View.VISIBLE || host.getHeight() <= 0) return;
+        if (row == null || pill.getVisibility() != View.VISIBLE || host.getWidth() <= 0 || host.getHeight() <= 0) return;
         int count = row.getChildCount();
         if (count == 0) return;
 
@@ -275,41 +318,20 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
 
         if (!dropEnabled) return;
 
-        float slotWidth = row.getWidth() / (float) count;
-        float rowOffset = row.getLeft() + tabBar.getLeft();
+        float inset = padY;
+        float slotWidth = computeSlotWidth(host.getWidth(), inset, count);
+        if (slotWidth <= 0f) return;
+        float targetWidth = slotWidth;
         float targetLeft;
-        float targetWidth;
         if (dragging) {
-            int index = tabAt(row, fingerX);
-            targetWidth = Math.max(slotWidth, row.getChildAt(Math.max(0, index)).getWidth());
-            float min = rowOffset;
-            float max = min + row.getWidth() - targetWidth;
+            float min = inset;
+            float max = min + Math.max(0f, count * slotWidth - targetWidth);
             targetLeft = Math.max(min, Math.min(max, fingerX - targetWidth / 2f));
         } else if (releaseTab >= 0 && holdRelease(row, slotWidth)) {
-            targetWidth = slotWidth;
-            targetLeft = rowOffset + releaseTab * slotWidth;
+            targetLeft = inset + releaseTab * slotWidth;
         } else {
-            int narrow = Integer.MAX_VALUE;
-            for (int index = 0; index < count; index++) narrow = Math.min(narrow, row.getChildAt(index).getWidth());
-            float weight = 0f;
-            float center = 0f;
-            float size = 0f;
-            for (int index = 0; index < count; index++) {
-                View child = row.getChildAt(index);
-                float extra = child.getWidth() - narrow;
-                if (extra <= 0f) continue;
-                weight += extra;
-                center += extra * (child.getLeft() + child.getWidth() / 2f);
-                size += extra * child.getWidth();
-            }
-            if (weight <= 0f) {
-                int selected = Math.max(0, Math.min(count - 1, currentPagerItem()));
-                targetWidth = slotWidth;
-                targetLeft = rowOffset + selected * slotWidth;
-            } else {
-                targetWidth = size / weight;
-                targetLeft = rowOffset + center / weight - targetWidth / 2f;
-            }
+            float selectedPos = resolveRowPosition(row, currentPagerItem());
+            targetLeft = inset + selectedPos * slotWidth;
         }
         if (targetWidth <= 0f) return;
 
@@ -329,10 +351,10 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
         }
 
         float travel = Math.abs((targetLeft + targetWidth / 2f) - (left + width / 2f));
-        float rowLeft = rowOffset;
-        float rowRight = rowLeft + row.getWidth();
-        float edgeRoom = Math.max(0f, Math.min(left - rowLeft, rowRight - left - width));
-        boolean outside = dragging && (fingerX < rowLeft || fingerX > rowRight);
+        float trackLeft = inset;
+        float trackRight = inset + count * slotWidth;
+        float edgeRoom = Math.max(0f, Math.min(left - trackLeft, trackRight - left - width));
+        boolean outside = dragging && (fingerX < trackLeft || fingerX > trackRight);
         float stretchAmount = outside ? 0f : Math.min(stretch(width, travel), LiquidGlassNav.dpf(pill, 4f));
         float grow = outside ? 0f : Math.min(growth(lift, liftGrow), LiquidGlassNav.dpf(pill, 1.25f));
         float totalExpand = grow * 2f + stretchAmount;
@@ -342,8 +364,8 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
             grow *= scale;
         }
 
-        float l = left + padX - stretchAmount / 2f - grow;
-        float r = left + width - padX + stretchAmount / 2f + grow;
+        float l = left - stretchAmount / 2f - grow;
+        float r = left + width + stretchAmount / 2f + grow;
         float squeezeAmount = squeeze(padY, stretchAmount);
         float t = padY + squeezeAmount - grow * 0.8f;
         float b = host.getHeight() - padY - squeezeAmount + grow * 0.8f;
@@ -362,6 +384,20 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
         boolean moving = travel > 0.5f || Math.abs(targetWidth - width) > 0.5f
             || Math.abs(liftTarget - lift) > 0.01f || releaseTab >= 0;
         if (moving) pill.postInvalidateOnAnimation();
+    }
+
+    private float resolveRowPosition(LinearLayout row, int fallback) {
+        int count = row.getChildCount();
+        if (scratchWidths.length < count) {
+            scratchWidths = new int[count];
+            scratchSelected = new boolean[count];
+        }
+        for (int i = 0; i < count; i++) {
+            View child = row.getChildAt(i);
+            scratchWidths[i] = child.getWidth();
+            scratchSelected[i] = child.isSelected();
+        }
+        return resolveSelectedTabPosition(scratchWidths, scratchSelected, fallback, count);
     }
 
     private void scaleSelectedIcons(LinearLayout row) {
@@ -386,17 +422,20 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
      * equal-width slots, and styles the Messages tab circular red unread pill + glowing halo.
      */
     private void updateDockIcons(LinearLayout row) {
+        if (host.getWidth() <= 0) return;
         Context ctx = pill.getContext();
         boolean dark = ZaloUi.isDarkMode(ctx, pill);
         int iconTint = dark ? Color.WHITE : Color.BLACK;
         int msgTabId = resourceId("maintab_message");
         int unreadId = resourceId("numnotification");
         int iconId = resourceId("icon");
+        int activeId = resourceId("iconActive");
 
         row.setClipChildren(false);
-        row.getLocationInWindow(hostLocation);
-        int rowLeftWin = hostLocation[0];
+        host.getLocationInWindow(hostLocation);
+        int hostLeftWin = hostLocation[0];
         int count = row.getChildCount();
+        float slotWidth = computeSlotWidth(host.getWidth(), padY, count);
         View unreadView = null;
 
         for (int i = 0; i < count; i++) {
@@ -412,6 +451,8 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
             }
             View iconGroup = resolveTabIconGroup(tab);
             View icon = iconId != 0 ? tab.findViewById(iconId) : null;
+            View anchorIcon = (icon != null && icon.getWidth() > 0 && icon.getHeight() > 0)
+                ? icon : (activeId != 0 ? tab.findViewById(activeId) : null);
             if (blurMode && icon instanceof ImageView) {
                 ImageView iv = (ImageView) icon;
                 ColorStateList cur = iv.getImageTintList();
@@ -419,18 +460,22 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
                     iv.setImageTintList(ColorStateList.valueOf(iconTint));
                 }
             }
-            if (iconGroup != null && icon != null && icon.getHeight() > 0 && tab.getHeight() > 0) {
+            if (iconGroup != null && anchorIcon != null && anchorIcon.getWidth() > 0
+                    && anchorIcon.getHeight() > 0 && tab.getHeight() > 0) {
                 tab.getLocationInWindow(tabLocation);
-                icon.getLocationInWindow(iconLocation);
-                float slotCenterX = rowLeftWin + ((i + 0.5f) * row.getWidth()) / count;
-                float iconCenterX = iconLocation[0] + icon.getWidth() / 2f;
+                anchorIcon.getLocationInWindow(iconLocation);
+                float visualW = anchorIcon.getWidth() * anchorIcon.getScaleX();
+                float visualH = anchorIcon.getHeight() * anchorIcon.getScaleY();
+                float slotCenterX = hostLeftWin + computeSlotCenterX(padY, slotWidth, i);
+                float iconCenterX = iconLocation[0] + visualW / 2f;
                 float wantTx = (slotCenterX - iconCenterX) + iconGroup.getTranslationX();
-                if (Math.abs(wantTx - iconGroup.getTranslationX()) >= 1f) {
+                if (Math.abs(wantTx - iconGroup.getTranslationX()) >= 0.5f) {
                     iconGroup.setTranslationX(wantTx);
                 }
-                float wantTy = (tabLocation[1] + (tab.getHeight() - icon.getHeight()) / 2f - iconLocation[1])
-                    + iconGroup.getTranslationY();
-                if (Math.abs(wantTy - iconGroup.getTranslationY()) >= 1f) {
+                float targetCenterY = tabLocation[1] + tab.getHeight() / 2f;
+                float iconCenterY = iconLocation[1] + visualH / 2f;
+                float wantTy = (targetCenterY - iconCenterY) + iconGroup.getTranslationY();
+                if (Math.abs(wantTy - iconGroup.getTranslationY()) >= 0.5f) {
                     iconGroup.setTranslationY(wantTy);
                 }
             }
@@ -557,12 +602,9 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
         try {
             int cur = currentPagerItem();
             if (cur == releaseTab) {
-                float targetCenter = row.getLeft() + tabBar.getLeft() + (releaseTab + 0.5f) * slotWidth;
-                int widest = 0;
-                for (int i = 1; i < row.getChildCount(); i++) {
-                    if (row.getChildAt(i).getWidth() > row.getChildAt(widest).getWidth()) widest = i;
-                }
-                if (widest == releaseTab && Math.abs((left + width / 2f) - targetCenter) <= 0.5f) {
+                float targetCenter = computeSlotCenterX(padY, slotWidth, releaseTab);
+                boolean rowMatches = Math.abs(resolveRowPosition(row, cur) - releaseTab) < 0.05f;
+                if (rowMatches && Math.abs((left + width / 2f) - targetCenter) <= 0.5f) {
                     releaseTab = -1;
                     return false;
                 }
@@ -681,17 +723,16 @@ public final class GlassTabIndicator implements ViewTreeObserver.OnPreDrawListen
 
     private int resourceId(String name) {
         Context ctx = pill.getContext();
-        return ctx.getResources().getIdentifier(name, "id", ctx.getPackageName());
+        int id = ctx.getResources().getIdentifier(name, "id", ctx.getPackageName());
+        if (id == 0 && !"com.zing.zalo".equals(ctx.getPackageName())) {
+            id = ctx.getResources().getIdentifier(name, "id", "com.zing.zalo");
+        }
+        return id;
     }
 
     private int tabAt(LinearLayout row, float x) {
-        float local = x - row.getLeft() - tabBar.getLeft();
         int count = row.getChildCount();
-        for (int index = 0; index < count; index++) {
-            View child = row.getChildAt(index);
-            if (local < child.getRight()) return index;
-        }
-        return count - 1;
+        return resolveTabIndexAt(x, padY, computeSlotWidth(host.getWidth(), padY, count), count);
     }
 
     private static LinearLayout tabsRow(ViewGroup tabBar) {
