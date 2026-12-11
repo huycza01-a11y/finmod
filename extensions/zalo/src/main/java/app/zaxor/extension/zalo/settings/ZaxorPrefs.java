@@ -361,7 +361,7 @@ public final class ZaxorPrefs {
     public static final String CHAT_SCREEN_GLASS = "chat_screen_glass";
     /** Elastic touch-stretch capsule on the Liquid Glass navigation dock (icons stay sharp); default on. */
     public static final String LIQUID_GLASS_DOCK_STRETCH = "liquid_glass_dock_stretch";
-    /** Translucent frosted-glass message bubbles over custom chat wallpapers; opt-in default off. */
+    /** Translucent liquid-glass message bubbles over custom chat wallpapers; default on when Liquid Glass is active. */
     public static final String CHAT_BUBBLE_GLASS = "chat_bubble_glass";
     /** Transparent edge-to-edge status bar synced to Light/Dark icons when Liquid Glass is active; default on. */
     public static final String LIQUID_GLASS_STATUS_BAR = "liquid_glass_status_bar";

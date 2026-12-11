@@ -118,7 +118,8 @@ public final class AuroraGraphics {
             Surface surface = null;
             Object renderer = null;
             Image image = null;
-            Object node = null;
+            Object childNode = null;
+            Object rootNode = null;
             Class<?> rendererCls = null;
             Class<?> nodeCls = null;
             try {
@@ -127,26 +128,48 @@ public final class AuroraGraphics {
                 nodeCls = Class.forName("android.graphics.RenderNode");
                 Class<?> reCls = Class.forName("android.graphics.RenderEffect");
 
-                reader = ImageReader.newInstance(8, 8, PixelFormat.RGBA_8888, 2);
+                try {
+                    // HardwareBuffer.USAGE_CPU_READ_OFTEN (0x3L) | HardwareBuffer.USAGE_GPU_COLOR_OUTPUT (0x200L)
+                    Method newInst5 = ImageReader.class.getMethod(
+                        "newInstance", int.class, int.class, int.class, int.class, long.class);
+                    reader = (ImageReader) newInst5.invoke(null, 8, 8, PixelFormat.RGBA_8888, 2, 0x203L);
+                } catch (Throwable ignored) {
+                    reader = ImageReader.newInstance(8, 8, PixelFormat.RGBA_8888, 2);
+                }
                 surface = reader.getSurface();
 
-                node = nodeCls.getConstructor(String.class).newInstance("aurora_blur_probe");
-                nodeCls.getMethod("setPosition", int.class, int.class, int.class, int.class).invoke(node, 0, 0, 8, 8);
+                Method setPosition = nodeCls.getMethod("setPosition", int.class, int.class, int.class, int.class);
+                Method beginRecording = nodeCls.getMethod("beginRecording", int.class, int.class);
+                Method endRecording = nodeCls.getMethod("endRecording");
+
+                childNode = nodeCls.getConstructor(String.class).newInstance("aurora_blur_child");
+                setPosition.invoke(childNode, 0, 0, 8, 8);
                 Object effect = reCls.getMethod("createBlurEffect", float.class, float.class, Shader.TileMode.class)
                     .invoke(null, 2f, 2f, Shader.TileMode.CLAMP);
-                nodeCls.getMethod("setRenderEffect", reCls).invoke(node, effect);
-                Canvas c = (Canvas) nodeCls.getMethod("beginRecording", int.class, int.class).invoke(node, 8, 8);
+                nodeCls.getMethod("setRenderEffect", reCls).invoke(childNode, effect);
+                Canvas childCanvas = (Canvas) beginRecording.invoke(childNode, 8, 8);
                 try {
-                    if (c != null) {
-                        c.drawColor(0xFFFF0000);
+                    if (childCanvas != null) {
+                        childCanvas.drawColor(0xFFFF0000);
                     }
                 } finally {
-                    nodeCls.getMethod("endRecording").invoke(node);
+                    endRecording.invoke(childNode);
+                }
+
+                rootNode = nodeCls.getConstructor(String.class).newInstance("aurora_blur_root");
+                setPosition.invoke(rootNode, 0, 0, 8, 8);
+                Canvas rootCanvas = (Canvas) beginRecording.invoke(rootNode, 8, 8);
+                try {
+                    if (rootCanvas != null) {
+                        Canvas.class.getMethod("drawRenderNode", nodeCls).invoke(rootCanvas, childNode);
+                    }
+                } finally {
+                    endRecording.invoke(rootNode);
                 }
 
                 renderer = rendererCls.getConstructor().newInstance();
                 rendererCls.getMethod("setSurface", Surface.class).invoke(renderer, surface);
-                rendererCls.getMethod("setContentRoot", nodeCls).invoke(renderer, node);
+                rendererCls.getMethod("setContentRoot", nodeCls).invoke(renderer, rootNode);
                 Object req = rendererCls.getMethod("createRenderRequest").invoke(renderer);
                 frameReqCls.getMethod("setWaitForPresent", boolean.class).invoke(req, Boolean.TRUE);
                 Object syncRet = frameReqCls.getMethod("syncAndDraw").invoke(req);
@@ -156,7 +179,16 @@ public final class AuroraGraphics {
                     return false;
                 }
 
-                image = reader.acquireLatestImage();
+                for (int attempt = 0; attempt < 8; attempt++) {
+                    image = reader.acquireLatestImage();
+                    if (image != null) break;
+                    try {
+                        Thread.sleep(1L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
                 if (image == null) {
                     // Transient frame acquisition miss; allow subsequent foreground retry.
                     return false;
@@ -190,8 +222,11 @@ public final class AuroraGraphics {
                 if (surface != null) {
                     try { surface.release(); } catch (Throwable ignored) { }
                 }
-                if (node != null && nodeCls != null) {
-                    try { nodeCls.getMethod("discardDisplayList").invoke(node); } catch (Throwable ignored) { }
+                if (childNode != null && nodeCls != null) {
+                    try { nodeCls.getMethod("discardDisplayList").invoke(childNode); } catch (Throwable ignored) { }
+                }
+                if (rootNode != null && nodeCls != null) {
+                    try { nodeCls.getMethod("discardDisplayList").invoke(rootNode); } catch (Throwable ignored) { }
                 }
                 if (reader != null) {
                     try { reader.close(); } catch (Throwable ignored) { }

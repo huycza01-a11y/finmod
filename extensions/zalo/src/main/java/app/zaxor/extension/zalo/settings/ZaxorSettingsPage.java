@@ -74,7 +74,6 @@ import app.zaxor.extension.zalo.messages.NotificationPrivacyShield;
 import app.zaxor.extension.zalo.messages.NotificationRules;
 import app.zaxor.extension.zalo.messages.NotificationRulesPage;
 import app.zaxor.extension.zalo.messages.OfficialAccounts;
-import app.zaxor.extension.zalo.navigation.ChatBubbleGlass;
 import app.zaxor.extension.zalo.navigation.ChatScreenGlass;
 import app.zaxor.extension.zalo.navigation.NavigationTabs;
 import app.zaxor.extension.zalo.navigation.NavigationTabsPage;
@@ -1485,7 +1484,7 @@ public final class ZaxorSettingsPage {
                     ? "Biến khung tin nhắn thành kính mờ viền sáng để hình nền chat xuyên qua dịu mắt (áp dụng tức thì)"
                     : "Translucent frosted-glass message bubbles with specular rim so custom chat wallpapers shine through";
                 screenGlassChildren[4] = ZaloUi.toggleRow(glassGroup, context, bubbleGlassLabel, "chat",
-                    ChatBubbleGlass.isEnabled(context), darkMode,
+                    ZaxorPrefs.rawBool(context, ZaxorPrefs.CHAT_BUBBLE_GLASS, true), darkMode,
                     (button, checked) -> {
                         prefs.edit().putBoolean(ZaxorPrefs.CHAT_BUBBLE_GLASS, checked).apply();
                         ChatScreenGlass.refreshAll(context);

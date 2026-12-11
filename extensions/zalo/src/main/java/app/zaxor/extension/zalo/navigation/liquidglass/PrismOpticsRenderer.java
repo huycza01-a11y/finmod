@@ -51,10 +51,17 @@ final class PrismOpticsRenderer {
         + "uniform float  uPressLevel;\n"
         + "uniform float2 uFingerPos;\n"
         + "uniform float  uQualityTier;\n"
+        + "uniform float  uFallbackBlur;\n"
         + "\n"
         + "float capsuleDistance(float2 localPt, float2 halfExtent, float r) {\n"
         + "    float2 d = abs(localPt) - (halfExtent - float2(r));\n"
         + "    return length(max(d, float2(0.0))) + min(max(d.x, d.y), 0.0) - r;\n"
+        + "}\n"
+        + "\n"
+        + "float2 mirrorUv(float2 pt, float2 lo, float2 hi) {\n"
+        + "    float2 dLo = max(lo - pt, float2(0.0));\n"
+        + "    float2 dHi = max(pt - hi, float2(0.0));\n"
+        + "    return clamp(pt + 2.0 * dLo - 2.0 * dHi, lo, hi);\n"
         + "}\n"
         + "\n"
         + "half4 main(float2 fragCoord) {\n"
@@ -105,13 +112,27 @@ final class PrismOpticsRenderer {
         + "    float3 rgb;\n"
         + "    if (uQualityTier >= 1.0 && uCauchySplit > 0.002 && bendCurve > 0.01) {\n"
         + "        float split = uCauchySplit * bendCurve;\n"
-        + "        float2 uvR = clamp(fragCoord + sampleShift * (1.0 - split), minPt, maxPt);\n"
-        + "        float2 uvG = clamp(fragCoord + sampleShift, minPt, maxPt);\n"
-        + "        float2 uvB = clamp(fragCoord + sampleShift * (1.0 + split), minPt, maxPt);\n"
+        + "        float2 uvR = mirrorUv(fragCoord + sampleShift * (1.0 - split), minPt, maxPt);\n"
+        + "        float2 uvG = mirrorUv(fragCoord + sampleShift, minPt, maxPt);\n"
+        + "        float2 uvB = mirrorUv(fragCoord + sampleShift * (1.0 + split), minPt, maxPt);\n"
         + "        rgb = float3(uBackdrop.eval(uvR).r, uBackdrop.eval(uvG).g, uBackdrop.eval(uvB).b);\n"
         + "    } else {\n"
-        + "        float2 uv = clamp(fragCoord + sampleShift, minPt, maxPt);\n"
+        + "        float2 uv = mirrorUv(fragCoord + sampleShift, minPt, maxPt);\n"
         + "        rgb = uBackdrop.eval(uv).rgb;\n"
+        + "    }\n"
+        + "    if (uFallbackBlur > 0.5) {\n"
+        + "        float blurR = clamp(uFallbackBlur * 0.85, 1.5, 10.0);\n"
+        + "        float2 baseUv = fragCoord + sampleShift;\n"
+        + "        float3 acc = rgb * 2.0;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2( 0.26,  0.24) * blurR, minPt, maxPt)).rgb;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2(-0.42,  0.26) * blurR, minPt, maxPt)).rgb;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2(-0.14, -0.54) * blurR, minPt, maxPt)).rgb;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2( 0.58, -0.20) * blurR, minPt, maxPt)).rgb;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2( 0.12,  0.78) * blurR, minPt, maxPt)).rgb;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2(-0.76,  0.42) * blurR, minPt, maxPt)).rgb;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2(-0.56, -0.68) * blurR, minPt, maxPt)).rgb;\n"
+        + "        acc += uBackdrop.eval(mirrorUv(baseUv + float2( 0.86,  0.44) * blurR, minPt, maxPt)).rgb;\n"
+        + "        rgb = acc * 0.1;\n"
         + "    }\n"
         + "\n"
         + "    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
@@ -154,12 +175,14 @@ final class PrismOpticsRenderer {
         float fingerX;
         float fingerY;
         float qualityTier;
+        float hwBlurActive;
 
         float[] fingerprint() {
             return new float[] {
                 blurPx, cornerRadiusPx, bevelPx, refractPx, falloffPow, cauchySplit,
                 rimWidthMaxPx, keyLightX, keyLightY, rimStrength,
-                Float.intBitsToFloat(tintArgb), vibrancy, pressLevel, fingerX, fingerY, qualityTier
+                Float.intBitsToFloat(tintArgb), vibrancy, pressLevel, fingerX, fingerY,
+                qualityTier, hwBlurActive
             };
         }
     }
@@ -215,6 +238,8 @@ final class PrismOpticsRenderer {
             thermalThrottle = false;
         }
         frame.qualityTier = resolveQualityTier(thermalThrottle);
+        boolean hwBlur = frame.blurPx > 0.05f && AuroraGraphics.isGpuBlurOperational();
+        frame.hwBlurActive = hwBlur ? 1f : 0f;
 
         float[] fp = frame.fingerprint();
         if (!Arrays.equals(fp, cachedFingerprint) || width != cachedW || height != cachedH || padPx != cachedPad) {
@@ -282,9 +307,10 @@ final class PrismOpticsRenderer {
         sh.setFloatUniform("uPressLevel", f.pressLevel);
         sh.setFloatUniform("uFingerPos", f.fingerX, f.fingerY);
         sh.setFloatUniform("uQualityTier", f.qualityTier);
+        sh.setFloatUniform("uFallbackBlur", f.hwBlurActive > 0.5f ? 0f : f.blurPx);
 
         RenderEffect prismEffect = RenderEffect.createRuntimeShaderEffect(sh, "uBackdrop");
-        if (f.blurPx > 0.05f && AuroraGraphics.isGpuBlurOperational()) {
+        if (f.hwBlurActive > 0.5f && f.blurPx > 0.05f) {
             RenderEffect blurEffect = RenderEffect.createBlurEffect(f.blurPx, f.blurPx, Shader.TileMode.CLAMP);
             return RenderEffect.createChainEffect(prismEffect, blurEffect);
         }

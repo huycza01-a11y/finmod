@@ -12,6 +12,7 @@
 package app.zaxor.patches.zalo
 
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.PackageMetadata
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
@@ -22,17 +23,21 @@ import app.morphe.patcher.opcode
 import app.morphe.patcher.patch.classDefBy
 import app.morphe.patcher.patch.classDefByOrNull
 import app.morphe.patcher.patch.mutableClassDefBy
+import app.morphe.patcher.patch.packageMetadata
 import app.morphe.patcher.string
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.Field
 import com.android.tools.smali.dexlib2.iface.Method
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
+import java.util.WeakHashMap
 
 internal const val ZALO_CHAT_VIEW = "Lcom/zing/zalo/ui/chat/ChatView;"
 internal const val ZALO_CHAT_INPUT_BAR = "Lcom/zing/zalo/ui/chat/widget/inputbar/ChatInputBar;"
@@ -638,5 +643,196 @@ internal object ZaloMessagesBoxAnchor {
             "$callerTag: p6 clobbered before guard insertion"
         }
         return method
+    }
+}
+
+/**
+ * Shared idempotent DEX anchor for `ChatRow` bubble drawing (`Drawable.draw(Canvas)` replacement
+ * via `ChatTextColor.drawBubble`) and sender/bubble-field metadata baking. Ensures both
+ * `Custom chat text color` and `Chat screen glass` can independently enable Liquid Glass chat
+ * bubbles without double-patching `ChatRow`.
+ */
+internal object ZaloChatBubbleDrawAnchor {
+    private const val CORE_UTILITY = "Lcom/zing/zalocore/CoreUtility;"
+
+    private val installedHooks = WeakHashMap<PackageMetadata, MutableMethod>()
+
+    private object TimeTextAnchorFingerprint : Fingerprint(
+        definingClass = ZALO_CHAT_ROW,
+        name = "getCurrentTimeText",
+        returnType = "Ljava/lang/String;",
+        parameters = emptyList(),
+    )
+
+    private object BubbleDrawFingerprint : Fingerprint(
+        definingClass = ZALO_CHAT_ROW,
+        returnType = "V",
+        accessFlags = listOf(AccessFlags.PUBLIC),
+        parameters = listOf("Landroid/graphics/Canvas;", "I", "I", "I", "I"),
+        filters = listOf(
+            methodCall(
+                definingClass = ZALO_CHAT_ROW,
+                name = "getBubbleBackgroundType",
+            ),
+        ),
+    )
+
+    private data class SenderBinding(
+        val msgFieldName: String,
+        val senderFieldName: String,
+        val currentUidClass: String,
+        val currentUidFieldName: String,
+    )
+
+    fun installOnce(): MutableMethod {
+        val pkg = packageMetadata
+        synchronized(installedHooks) {
+            installedHooks[pkg]?.let { return it }
+
+            check(TimeTextAnchorFingerprint.matchAll(1..1).size == 1)
+            check(BubbleDrawFingerprint.matchAll(1..1).size == 1)
+
+            val timeTextInsns = TimeTextAnchorFingerprint.method.implementation!!.instructions.toList()
+            val candidateMsgFields = timeTextInsns
+                .filter { it.opcode == Opcode.IGET_OBJECT }
+                .mapNotNull { (it as? ReferenceInstruction)?.reference as? FieldReference }
+                .filter {
+                    it.definingClass == ZALO_CHAT_ROW &&
+                        it.type.startsWith("L") &&
+                        !it.type.startsWith("Ljava/") &&
+                        !it.type.startsWith("Landroid/")
+                }
+                .distinctBy { it.name to it.type }
+
+            val bindings = candidateMsgFields.mapNotNull { msgField ->
+                val msgClass = mutableClassDefBy(msgField.type)
+                val isMeMethods = msgClass.methods.filter { m ->
+                    m.parameterTypes.isEmpty() &&
+                        m.returnType == "Z" &&
+                        m.implementation != null &&
+                        m.implementation!!.instructions.count() <= 14
+                }.mapNotNull { m ->
+                    val insns = m.implementation!!.instructions.toList()
+                    val uidRead = insns
+                        .filter { it.opcode == Opcode.SGET_OBJECT }
+                        .mapNotNull { (it as? ReferenceInstruction)?.reference as? FieldReference }
+                        .singleOrNull { it.definingClass == CORE_UTILITY && it.type == "Ljava/lang/String;" }
+                        ?: return@mapNotNull null
+                    val senderRead = insns
+                        .filter { it.opcode == Opcode.IGET_OBJECT }
+                        .mapNotNull { (it as? ReferenceInstruction)?.reference as? FieldReference }
+                        .singleOrNull { it.definingClass == msgField.type && it.type == "Ljava/lang/String;" }
+                        ?: return@mapNotNull null
+                    val invokes = insns.mapNotNull { (it as? ReferenceInstruction)?.reference as? MethodReference }
+                    val onlyStringEquals = invokes.size == 1 &&
+                        invokes[0].definingClass == "Ljava/lang/String;" &&
+                        invokes[0].name == "equals"
+                    if (!onlyStringEquals) return@mapNotNull null
+                    SenderBinding(
+                        msgFieldName = msgField.name,
+                        senderFieldName = senderRead.name,
+                        currentUidClass = uidRead.definingClass.removePrefix("L").removeSuffix(";").replace('/', '.'),
+                        currentUidFieldName = uidRead.name,
+                    )
+                }
+                isMeMethods.singleOrNull()
+            }
+            val binding = bindings.single()
+
+            val bubbleMethod = BubbleDrawFingerprint.method
+            val bubbleImpl = bubbleMethod.implementation!!
+            val bubbleInsns = bubbleImpl.instructions.toList()
+            val bubbleDrawIdx = bubbleInsns.indices.single { idx ->
+                val ins = bubbleInsns[idx]
+                val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                ins.opcode == Opcode.INVOKE_VIRTUAL &&
+                    ref != null &&
+                    ref.name == "draw" &&
+                    ref.parameterTypes.map { it.toString() } == listOf("Landroid/graphics/Canvas;") &&
+                    !ref.definingClass.startsWith("Landroid/") &&
+                    !ref.definingClass.startsWith("Ljava/")
+            }
+            val bubbleDrawCall = bubbleInsns[bubbleDrawIdx] as FiveRegisterInstruction
+            val bubbleDrawRef = (bubbleInsns[bubbleDrawIdx] as ReferenceInstruction).reference as MethodReference
+            val bubbleThisReg = bubbleImpl.registerCount - 6
+            val bubbleObjReg = bubbleDrawCall.registerC
+            val bubbleCanvasReg = bubbleDrawCall.registerD
+            check(bubbleThisReg in 0..15 && bubbleObjReg in 0..15 && bubbleCanvasReg in 0..15) {
+                "Unexpected registers in ChatRow bubble draw: this=v$bubbleThisReg bubble=v$bubbleObjReg canvas=v$bubbleCanvasReg"
+            }
+
+            val bubbleClassDef = mutableClassDefBy(bubbleDrawRef.definingClass)
+            val bubbleClassDrawInsns = bubbleClassDef.methods.single { m ->
+                m.name == "draw" &&
+                    m.returnType == "V" &&
+                    m.parameterTypes.map { it.toString() } == listOf("Landroid/graphics/Canvas;")
+            }.implementation!!.instructions.toList()
+
+            val fillFields = mutableListOf<String>()
+            var inFillStyle = false
+            for (idx in bubbleClassDrawInsns.indices) {
+                val ins = bubbleClassDrawInsns[idx]
+                if (ins.opcode == Opcode.SGET_OBJECT) {
+                    val styleRef = (ins as ReferenceInstruction).reference as? FieldReference
+                    if (styleRef?.definingClass == "Landroid/graphics/Paint\$Style;") {
+                        if (styleRef.name == "FILL") {
+                            inFillStyle = true
+                        } else if (styleRef.name == "STROKE") {
+                            inFillStyle = false
+                            if (fillFields.isNotEmpty()) break
+                        }
+                    }
+                    continue
+                }
+                if (!inFillStyle) continue
+                val ref = (ins as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+                if (ins.opcode != Opcode.INVOKE_VIRTUAL ||
+                    ref.definingClass != "Landroid/graphics/Paint;" ||
+                    ref.name != "setColor" ||
+                    ref.parameterTypes.map { it.toString() } != listOf("I")
+                ) {
+                    continue
+                }
+                val colorReg = (ins as FiveRegisterInstruction).registerD
+                val fieldName = (idx - 1 downTo maxOf(0, idx - 4)).firstNotNullOfOrNull { back ->
+                    val prev = bubbleClassDrawInsns[back]
+                    if (prev.opcode == Opcode.IGET && (prev as TwoRegisterInstruction).registerA == colorReg) {
+                        val fRef = (prev as ReferenceInstruction).reference as? FieldReference
+                        if (fRef != null && fRef.definingClass == bubbleDrawRef.definingClass && fRef.type == "I") {
+                            fRef.name
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
+                if (fieldName != null && fieldName !in fillFields) {
+                    fillFields += fieldName
+                }
+            }
+            check(fillFields.isNotEmpty()) {
+                "Could not resolve bubble fill color field on ${bubbleDrawRef.definingClass}"
+            }
+
+            bakeStringStub(CHAT_TEXT_COLOR, "bakedMsgField", binding.msgFieldName)
+            bakeStringStub(CHAT_TEXT_COLOR, "bakedSenderField", binding.senderFieldName)
+            bakeStringStub(CHAT_TEXT_COLOR, "bakedCurrentUidClass", binding.currentUidClass)
+            bakeStringStub(CHAT_TEXT_COLOR, "bakedCurrentUidField", binding.currentUidFieldName)
+            bakeStringStub(
+                CHAT_TEXT_COLOR,
+                "bakedBubbleClass",
+                bubbleDrawRef.definingClass.removePrefix("L").removeSuffix(";").replace('/', '.'),
+            )
+            bakeStringStub(CHAT_TEXT_COLOR, "bakedBubbleFillField", fillFields[0])
+            bakeStringStub(CHAT_TEXT_COLOR, "bakedBubbleTopFillField", fillFields.getOrElse(1) { "" })
+
+            bubbleMethod.replaceInstruction(
+                bubbleDrawIdx,
+                "invoke-static {v$bubbleThisReg, v$bubbleObjReg, v$bubbleCanvasReg}, $CHAT_TEXT_COLOR->drawBubble(Landroid/view/View;Landroid/graphics/drawable/Drawable;Landroid/graphics/Canvas;)V",
+            )
+            installedHooks[pkg] = bubbleMethod
+            return bubbleMethod
+        }
     }
 }

@@ -70,6 +70,8 @@ val chatScreenGlassPatch = patch(
             hooked += m
         }
 
+        val bubbleMethod = ZaloChatBubbleDrawAnchor.installOnce()
+        hooked += bubbleMethod
         registerHooks(PatchId.CHAT_SCREEN_GLASS, *hooked.toTypedArray())
         attachZaxorSettings("attachChatScreenGlass")
     }

@@ -4,6 +4,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.util.Arrays;
+
 import org.junit.Test;
 
 public class ZaloPrismGlassTest {
@@ -30,9 +32,19 @@ public class ZaloPrismGlassTest {
         assertTrue(PrismOpticsRenderer.KAZEXOR_PRISM_AGSL.contains("uniform shader uBackdrop;"));
         assertTrue(PrismOpticsRenderer.KAZEXOR_PRISM_AGSL.contains("uniform float  uCauchySplit;"));
         assertTrue(PrismOpticsRenderer.KAZEXOR_PRISM_AGSL.contains("uniform float  uQualityTier;"));
+        assertTrue(PrismOpticsRenderer.KAZEXOR_PRISM_AGSL.contains("uniform float  uFallbackBlur;"));
+        assertTrue(PrismOpticsRenderer.KAZEXOR_PRISM_AGSL.contains("mirrorUv("));
         assertEquals(1f, PrismOpticsRenderer.resolveQualityTier(false), 0.001f);
         assertEquals(0f, PrismOpticsRenderer.resolveQualityTier(true), 0.001f);
         assertEquals(12.5f, LiquidGlassView.snapStep(12.48f, 2f), 0.001f);
         assertFalse(PrismOpticsRenderer.KAZEXOR_PRISM_AGSL.contains("shape1L"));
+
+        PrismOpticsRenderer.OpticalFrame hwOn = new PrismOpticsRenderer.OpticalFrame();
+        PrismOpticsRenderer.OpticalFrame hwOff = new PrismOpticsRenderer.OpticalFrame();
+        hwOn.blurPx = 12f;
+        hwOff.blurPx = 12f;
+        hwOn.hwBlurActive = 1f;
+        hwOff.hwBlurActive = 0f;
+        assertFalse(Arrays.equals(hwOn.fingerprint(), hwOff.fingerprint()));
     }
 }

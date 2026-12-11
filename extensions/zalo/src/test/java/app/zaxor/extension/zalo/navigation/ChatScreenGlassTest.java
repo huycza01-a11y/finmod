@@ -71,4 +71,12 @@ public class ChatScreenGlassTest {
         int[] collapsed = ChatScreenGlass.computeComposerPillBounds(100, 120, 108, 12);
         assertEquals(collapsed[0], collapsed[1]);
     }
+
+    @Test
+    public void composerRightShiftClampsAgainstPhantomHeaderOffsets() {
+        assertEquals(-36, ChatScreenGlass.clampComposerRightShift(-226, 36));
+        assertEquals(36, ChatScreenGlass.clampComposerRightShift(180, 36));
+        assertEquals(12, ChatScreenGlass.clampComposerRightShift(12, 36));
+        assertEquals(0, ChatScreenGlass.clampComposerRightShift(-12, 0));
+    }
 }

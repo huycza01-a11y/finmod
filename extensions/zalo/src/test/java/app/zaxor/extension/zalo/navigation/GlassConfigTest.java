@@ -80,4 +80,37 @@ public class GlassConfigTest {
         assertEquals(1860f, LiquidGlassView.computeBackdropOffsetY(1990f, true, false, 2000, 140), 0f);
         assertEquals(500f, LiquidGlassView.computeBackdropOffsetY(500f, true, false, 2000, 140), 0f);
     }
+
+    @Test
+    public void equalDockSlotsCenterTabsAndTrackWeightedOrSelectedTabs() {
+        float slotWidth = GlassTabIndicator.computeSlotWidth(768, 15f, 4);
+        assertEquals(184.5f, slotWidth, 1e-4f);
+
+        float[] expectedCenters = { 107.25f, 291.75f, 476.25f, 660.75f };
+        for (int i = 0; i < 4; i++) {
+            float center = GlassTabIndicator.computeSlotCenterX(15f, slotWidth, i);
+            assertEquals(expectedCenters[i], center, 1e-4f);
+            if (i > 0) {
+                float prev = GlassTabIndicator.computeSlotCenterX(15f, slotWidth, i - 1);
+                assertEquals(slotWidth, center - prev, 1e-4f);
+            }
+        }
+        assertEquals(expectedCenters[0], 768f - expectedCenters[3], 1e-4f);
+
+        assertEquals(0f, GlassTabIndicator.resolveSelectedTabPosition(
+            new int[] { 278, 163, 163, 163 }, null, 2, 4), 1e-4f);
+        assertEquals(3f, GlassTabIndicator.resolveSelectedTabPosition(
+            new int[] { 163, 163, 163, 278 }, null, 0, 4), 1e-4f);
+        assertEquals(1.5f, GlassTabIndicator.resolveSelectedTabPosition(
+            new int[] { 163, 220, 220, 163 }, null, 0, 4), 1e-4f);
+        assertEquals(2f, GlassTabIndicator.resolveSelectedTabPosition(
+            new int[] { 184, 184, 184, 184 }, new boolean[] { false, false, true, false }, 0, 4), 1e-4f);
+
+        assertEquals(0, GlassTabIndicator.resolveTabIndexAt(-20f, 15f, slotWidth, 4));
+        assertEquals(0, GlassTabIndicator.resolveTabIndexAt(107f, 15f, slotWidth, 4));
+        assertEquals(1, GlassTabIndicator.resolveTabIndexAt(291f, 15f, slotWidth, 4));
+        assertEquals(2, GlassTabIndicator.resolveTabIndexAt(476f, 15f, slotWidth, 4));
+        assertEquals(3, GlassTabIndicator.resolveTabIndexAt(660f, 15f, slotWidth, 4));
+        assertEquals(3, GlassTabIndicator.resolveTabIndexAt(900f, 15f, slotWidth, 4));
+    }
 }
